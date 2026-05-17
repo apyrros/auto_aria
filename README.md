@@ -24,6 +24,13 @@ A self-hosted pipeline that performs **baseline-anchored subtraction** of
 Imaging Abnormalities** (ARIA) in patients on anti-amyloid antibody
 therapy (lecanemab, donanemab, aducanumab).
 
+![Example FLAIR subtraction — baseline, registered current, and diff](example.jpg)
+
+*Example output: baseline FLAIR (left), current FLAIR registered into the
+baseline grid (center), and the diff (right) with new FLAIR-hyperintense
+signal highlighted in red — a candidate ARIA-E focus in the right frontal
+lobe. Shown for illustration only.*
+
 - **ARIA-E** (FLAIR-bright edema) is highlighted as a warm overlay on
   the FLAIR Δ.
 - **ARIA-H** (SWI-dark microbleed / superficial siderosis) is sign-
