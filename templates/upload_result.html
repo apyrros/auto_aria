@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>auto_aria — upload {{ job_id }}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                      Roboto, sans-serif; background: #0f172a; color: #e2e8f0;
+         margin: 0; padding: 24px; max-width: 1200px; margin: 0 auto; }
+  h1 { color: #f1f5f9; margin: 0 0 8px; }
+  .subtitle { color: #94a3b8; margin-bottom: 18px; font-size: 0.9em; }
+  .card { background: #1e293b; padding: 18px; border-radius: 10px;
+          border: 1px solid #334155; margin-bottom: 16px; }
+  .card h2 { color: #60a5fa; margin: 0 0 10px; font-size: 1.05em; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row img { max-width: 100%; border: 1px solid #475569; border-radius: 4px; }
+  .links a { color: #60a5fa; margin-right: 14px; font-size: 0.88em; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 12px;
+            font-size: 0.78em; font-weight: 700; margin-left: 8px; }
+  .ok       { background: rgba(46,213,115,0.20); color: #2ed573; }
+  .abnormal { background: rgba(255,71,87,0.30); color: #ff6b81;
+              box-shadow: 0 0 6px rgba(255,71,87,0.5); }
+  .warn     { background: rgba(255,165,2,0.20); color: #ffa502; }
+  .kv { color: #94a3b8; font-size: 0.86em; margin-top: 6px; }
+  .topnav a { color: #60a5fa; text-decoration: none; margin-right: 18px; }
+</style>
+</head>
+<body>
+<div class="topnav" style="margin-bottom:14px">
+  <a href="/upload">← upload another pair</a>
+  <a href="/">dashboard</a>
+</div>
+<h1>Subtraction complete</h1>
+<div class="subtitle">job <code>{{ job_id }}</code></div>
+
+{% for r in results %}
+<div class="card">
+  <h2>{{ r.modality | upper }}
+    {% set ab = r.abnormality.abnormal %}
+    {% if ab is true %}
+      <span class="badge abnormal">ABNORMAL</span>
+    {% elif r.registration.accepted %}
+      <span class="badge ok">stable</span>
+    {% else %}
+      <span class="badge warn">low-MI registration</span>
+    {% endif %}
+  </h2>
+  <div class="kv">
+    registration: <strong>{{ r.registration.method }}</strong>
+    · MI {{ "%.3f"|format(r.registration.final_mi or 0) }}
+    · {{ r.registration.elapsed_sec }}s
+    {% if r.abnormality.pct_overlap_above is defined %}
+    · Δ&gt;{{ r.abnormality.delta_threshold|int }}:
+      {{ r.abnormality.pct_overlap_above }}% of {{ r.abnormality.coverage_pct }}% overlap
+    · {{ r.abnormality.n_focal_clusters }} focal clusters
+    {% endif %}
+  </div>
+  <div class="row" style="margin-top:12px">
+    <img src="/upload/files/{{ job_id }}/{{ r.files.slices_png }}"
+         alt="slices"
+         style="max-width:48%">
+    <img src="/upload/files/{{ job_id }}/{{ r.files.overview_png }}"
+         alt="overview"
+         style="max-width:48%">
+  </div>
+  <div class="row" style="margin-top:10px">
+    <img src="/upload/files/{{ job_id }}/{{ r.files.registration_png }}"
+         alt="registration"
+         style="max-width:48%">
+  </div>
+  <div class="links" style="margin-top:14px">
+    <a href="/upload/viewer/{{ job_id }}?modality={{ r.modality }}" target="_blank">
+      open in interactive viewer
+    </a>
+    <a href="/upload/files/{{ job_id }}/{{ r.files.derived_nifti }}" download>
+      download Δ NIfTI
+    </a>
+    <a href="/upload/files/{{ job_id }}/{{ r.files.current_iso_nifti }}" download>
+      download registered current
+    </a>
+  </div>
+</div>
+{% endfor %}
+
+{% if errors %}
+<div class="card" style="border-color:#7f1d1d">
+  <h2 style="color:#ff6b81">Errors</h2>
+  <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+</body>
+</html>

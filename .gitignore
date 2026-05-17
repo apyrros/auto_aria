@@ -1,0 +1,36 @@
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.env
+.env.*
+*.local
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+
+# Runtime state — populated locally, never commit
+data/dicom/*
+data/nifti/*
+visualizations/*
+json/*
+logs/*
+uploads/*
+processed.txt
+failed.txt
+in_progress.txt
+baselines.json
+smoke_logs/
+
+# Patient data — never commit, regardless of location
+*.dcm
+*.dicom
+*.nii
+*.nii.gz
+*.nrrd
+
+# Keep the directory layout
+!**/.gitkeep

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>ARIA Subtraction Viewer — {{ acc }} ({{ modality }})</title>
+  <style>
+    html, body { height: 100%; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                        Roboto, sans-serif; background: #0a0a14; color: #e0e0e0;
+           display: flex; flex-direction: column; }
+    header { padding: 8px 16px; background: rgba(255,255,255,0.05);
+             border-bottom: 1px solid rgba(255,255,255,0.1);
+             display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    header h1 { color: #60a5fa; font-size: 1em; font-weight: 600; margin: 0; }
+    header .acc { color: #aaa; font-size: 0.88em; }
+    .tools { display: flex; align-items: center; gap: 10px; margin-left: auto;
+             flex-wrap: wrap; }
+    .tools label { color: #cbd5e1; font-size: 0.82em; display: flex;
+                   align-items: center; gap: 6px; }
+    .tools input[type=range] { width: 110px; accent-color: #60a5fa; }
+    .tools button { background: rgba(255,255,255,0.10);
+                    border: 1px solid rgba(255,255,255,0.20);
+                    color: #e2e8f0; padding: 5px 10px; border-radius: 5px;
+                    font-size: 0.82em; cursor: pointer; }
+    .tools button:hover { background: rgba(96,165,250,0.20); }
+    .tools button.active { background: rgba(96,165,250,0.35);
+                            border-color: rgba(96,165,250,0.7); }
+    .status-bar { padding: 6px 16px; background: rgba(255,255,255,0.04);
+                  border-bottom: 1px solid rgba(255,255,255,0.06);
+                  display: flex; gap: 16px; font-size: 0.82em; color: #94a3b8; }
+    .status-bar .label { color: #64748b; }
+    .status-bar code { color: #e2e8f0; font-family: ui-monospace, monospace; }
+    #viewer { flex: 1; position: relative; background: #000; min-height: 0; }
+    #nv-canvas { width: 100%; height: 100%; display: block; }
+  </style>
+  <script src="https://unpkg.com/@niivue/niivue@0.45.1/dist/niivue.umd.js"></script>
+</head>
+<body>
+<header>
+  <h1>ARIA — {{ modality | upper }}</h1>
+  <span class="acc">{{ acc }}</span>
+  <div class="tools">
+    <label><input type="checkbox" id="bgOn" checked
+                  onchange="setLayerVisible(0, this.checked)"> BG</label>
+    <label><input type="checkbox" id="ovOn" checked
+                  onchange="setLayerVisible(1, this.checked)"> Δ overlay</label>
+    <label>Δ opacity
+      <input type="range" id="overlayOpacity" min="0" max="100" value="60"
+             oninput="setOverlayOpacity(this.value/100)">
+    </label>
+    <label>+ colormap
+      <select id="posCmap" onchange="setOverlayColormap('pos', this.value)">
+        <option value="redyell" selected>redyell</option>
+        <option value="hot">hot</option>
+        <option value="red">red</option>
+        <option value="gold">gold</option>
+        <option value="plasma">plasma</option>
+        <option value="viridis">viridis</option>
+        <option value="jet">jet</option>
+      </select>
+    </label>
+    <label>– colormap
+      <select id="negCmap" onchange="setOverlayColormap('neg', this.value)">
+        <option value="cool">cool</option>
+        <option value="winter">winter</option>
+        <option value="electric_blue">electric_blue</option>
+        <option value="green">green</option>
+        <option value="violet">violet</option>
+        <option value="blue">blue</option>
+      </select>
+    </label>
+    <label>Δ window
+      <input type="number" id="deltaRange" min="20" max="2000" step="10"
+             value="250" style="width:70px"
+             oninput="setDeltaRange(parseInt(this.value)||250)">
+    </label>
+    <button id="rulerBtn" onclick="toggleRuler()" title="Click-drag to measure">
+      Ruler
+    </button>
+    <button onclick="resetView()">Reset</button>
+    <span id="status" style="color:#94a3b8;font-size:0.82em">init…</span>
+  </div>
+</header>
+<div class="status-bar">
+  <span><span class="label">Current-study slice (1-indexed):</span>
+        <code id="sliceIdx">—</code> / <code id="sliceMax">—</code></span>
+  <span><span class="label">World (mm) LPS:</span>
+        <code id="worldXYZ">—</code></span>
+  <span><span class="label">Δ value:</span>
+        <code id="deltaVal">—</code></span>
+  <span style="margin-left:auto;color:#64748b">
+    bright Δ = new pathology (ARIA-E on FLAIR · ARIA-H microbleed on SWI)
+  </span>
+</div>
+<div id="viewer"><canvas id="nv-canvas"></canvas></div>
+<script>
+  const acc      = {{ acc      | tojson }};
+  const modality = {{ modality | tojson }};
+  // Upload-mode renders pass _bg_url / _sub_url explicitly so the
+  // viewer can serve from the per-job upload directory instead of the
+  // PACS visualizations tree.
+  const bgUrl  = {{ (_bg_url  if _bg_url  is defined else None) | tojson }}
+                || `/current_nifti/${encodeURIComponent(acc)}/${modality}.nii.gz`;
+  const subUrl = {{ (_sub_url if _sub_url is defined else None) | tojson }}
+                || `/visualization/${encodeURIComponent(acc)}/derived_${modality}.nii.gz`;
+
+  const setStatus = (txt, err) => {
+    const el = document.getElementById("status");
+    el.textContent = txt;
+    el.style.color = err ? "#ff6b6b" : "#94a3b8";
+  };
+
+  // NiiVue colormap for the subtraction overlay: warm (yellow→red) on
+  // positive deltas, cool (cyan→blue) on negative — diverging at 0.
+  // Pipeline inverts the SWI subtraction upstream so for BOTH
+  // modalities: positive Δ = new pathology. Same colormap convention
+  // for both — only the hue differs so radiologists can tell at a
+  // glance which modality they're scrolling: FLAIR (red/yellow) for
+  // ARIA-E, cool (cyan→magenta) for SWI ARIA-H microbleeds. The
+  // negative side (regressing findings) stays dim.
+  const IS_SWI = modality === "swi";
+  const POS_CMAP = IS_SWI ? "cool"  : "redyell"; // bright = new pathology
+  const NEG_CMAP = IS_SWI ? "blue"  : "blue";    // dim = resolved/decreased
+  // SWI subtractions live in a tighter dynamic range than FLAIR (raw
+  // SWI magnitude is much lower-amplitude than FLAIR), so a smaller
+  // window saturates the colors earlier and microbleeds stand out.
+  const DELTA_RANGE = IS_SWI ? 120 : 250;
+  const DELTA_FLOOR = IS_SWI ? 3   : 5;    // hide near-zero noise
+
+  let nv;
+  try {
+    nv = new niivue.Niivue({
+      isRadiologicalConvention: true,
+      backColor: [0, 0, 0, 1],
+      show3Dcrosshair: true,
+      crosshairColor: [0.3, 0.8, 1, 0.9],
+    });
+    nv.attachTo("nv-canvas");
+    nv.setSliceType(3);                  // multiplanar
+    nv.opts.isResizeCanvas = true;
+    nv.opts.isOrientCube = false;
+    nv.opts.dragMode = niivue.DRAG_MODE && niivue.DRAG_MODE.contrast !== undefined
+                        ? niivue.DRAG_MODE.contrast : 1;  // default: contrast drag
+  } catch (e) {
+    setStatus("Niivue init failed: " + (e && e.message || e), true);
+    throw e;
+  }
+
+  // Slice-index + world-coord readout. NiiVue calls onLocationChange with
+  // {mm, vox, values}. `vox` is the voxel index in the first volume
+  // (background = current-study FLAIR/SWI), which matches the source
+  // study's slice numbering closely (within the resampling we did).
+  nv.onLocationChange = (data) => {
+    if (!data) return;
+    if (data.vox) {
+      const z = data.vox[2];
+      if (Number.isFinite(z)) {
+        document.getElementById("sliceIdx").textContent = (z + 1).toString();
+      }
+    }
+    if (data.mm) {
+      const [x, y, z] = data.mm;
+      document.getElementById("worldXYZ").textContent =
+        `${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)}`;
+    }
+    if (data.values && data.values.length >= 2) {
+      // values[0] = bg intensity, values[1] = sub intensity
+      const dv = data.values[1] && Number.isFinite(data.values[1].value)
+                  ? data.values[1].value : data.values[1];
+      if (Number.isFinite(dv)) {
+        document.getElementById("deltaVal").textContent = dv.toFixed(1);
+        document.getElementById("deltaVal").style.color =
+          dv > 5 ? "#fbbf24" : dv < -5 ? "#60a5fa" : "#e2e8f0";
+      }
+    }
+  };
+
+  let DELTA_RANGE_CUR = DELTA_RANGE;
+  function setOverlayOpacity(op) {
+    if (nv.volumes && nv.volumes[1]) {
+      nv.setOpacity(1, op);
+      nv.updateGLVolume();
+    }
+  }
+  function setLayerVisible(idx, on) {
+    if (!nv.volumes || !nv.volumes[idx]) return;
+    // Restore the last user opacity for overlay; bg goes 0/1.
+    let op = 1.0;
+    if (idx === 1) {
+      const slider = document.getElementById("overlayOpacity");
+      op = on ? (parseInt(slider.value, 10) / 100) : 0;
+    } else {
+      op = on ? 1.0 : 0;
+    }
+    nv.setOpacity(idx, op);
+    nv.updateGLVolume();
+  }
+  function setOverlayColormap(which, name) {
+    if (!nv.volumes || !nv.volumes[1]) return;
+    if (which === "pos") {
+      nv.volumes[1].colormap = name;
+    } else {
+      nv.volumes[1].colormapNegative = name;
+    }
+    nv.updateGLVolume();
+  }
+  function setDeltaRange(v) {
+    if (!nv.volumes || !nv.volumes[1]) return;
+    DELTA_RANGE_CUR = v;
+    const ov = nv.volumes[1];
+    ov.cal_min    = 5;
+    ov.cal_max    = v;
+    ov.cal_minNeg = -5;
+    ov.cal_maxNeg = -v;
+    nv.updateGLVolume();
+  }
+
+  let rulerOn = false;
+  function toggleRuler() {
+    rulerOn = !rulerOn;
+    const btn = document.getElementById("rulerBtn");
+    btn.classList.toggle("active", rulerOn);
+    // NiiVue's drag mode: 4 = measurement / ruler
+    if (rulerOn) {
+      nv.opts.dragMode = 4;
+      setStatus("Ruler ON — click-drag on a slice to measure (mm)");
+    } else {
+      nv.opts.dragMode = 1;
+      setStatus("Ruler OFF — drag adjusts contrast");
+    }
+  }
+
+  function resetView() {
+    if (nv.volumes && nv.volumes[0]) {
+      // Recenter to anatomic middle of background volume
+      const dims = nv.volumes[0].dims || [];
+      if (dims.length >= 4) {
+        nv.moveCrosshairInVox(dims[1]/2, dims[2]/2, dims[3]/2);
+      }
+    }
+  }
+
+  setStatus("loading…");
+  (async () => {
+    try {
+      // Background: gray anatomy. Overlay: diverging warm/cool diff.
+      await nv.loadVolumes([
+        { url: bgUrl,  opacity: 1.0, colormap: "gray"   },
+        { url: subUrl, opacity: 0.6, colormap: POS_CMAP },
+      ]);
+      // Slice axis label (assume z is axial after canonical reorient).
+      if (nv.volumes && nv.volumes[0] && nv.volumes[0].dims) {
+        const nSlices = nv.volumes[0].dims[3] || nv.volumes[0].dims[2] || 0;
+        document.getElementById("sliceMax").textContent = nSlices.toString();
+      }
+      // Set diverging window on the overlay.
+      if (nv.volumes && nv.volumes[1]) {
+        const ov = nv.volumes[1];
+        ov.cal_min          =  DELTA_FLOOR;
+        ov.cal_max          =  DELTA_RANGE;
+        ov.colormapNegative = NEG_CMAP;
+        ov.cal_minNeg       = -DELTA_FLOOR;
+        ov.cal_maxNeg       = -DELTA_RANGE;
+        nv.updateGLVolume();
+      }
+      setStatus("loaded");
+    } catch (e) {
+      setStatus("load failed: " + (e && (e.message || e)), true);
+      console.error(e);
+    }
+  })();
+</script>
+</body>
+</html>

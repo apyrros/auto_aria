@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ARIA Subtraction Worker — {{ date_str }}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          background: #0f172a; color: #e2e8f0; margin: 0; padding: 20px; }
+  h1 { color: #f1f5f9; margin: 0 0 12px; }
+  .subtitle { color: #94a3b8; margin-bottom: 18px; font-size: 0.92em; }
+  table { width: 100%; border-collapse: collapse; }
+  th { background: #1e293b; padding: 10px 12px; text-align: left;
+       font-weight: 600; color: #cbd5e1; border-bottom: 2px solid #475569; }
+  td { padding: 10px 12px; border-bottom: 1px solid #334155; vertical-align: top;
+       font-size: 0.92em; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 18px;
+           font-size: 0.78em; font-weight: bold; }
+  .badge-ok       { background: rgba(46,213,115,0.20); color: #2ed573; }
+  .badge-warn     { background: rgba(255,165,2,0.20); color: #ffa502; }
+  .badge-abnormal { background: rgba(255,71,87,0.30); color: #ff6b81;
+                    font-weight: 900; box-shadow: 0 0 6px rgba(255,71,87,0.5); }
+  .badge-error    { background: rgba(255,71,87,0.20); color: #ff4757; }
+  .badge-baseline { background: rgba(59,130,246,0.20); color: #3b82f6; }
+  .badge-skip     { background: rgba(160,160,160,0.20); color: #ccc; }
+  .badge-unknown  { background: rgba(160,160,160,0.20); color: #ccc; }
+  .abn-detail { font-size: 0.78em; color: #ff8b9a; margin-top: 3px;
+                font-weight: 500; }
+  .overlay-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; }
+  .overlay-row img { max-width: 220px; max-height: 220px; cursor: pointer;
+                      border-radius: 4px; border: 1px solid #475569; }
+  .series-info { color: #94a3b8; font-size: 0.82em; }
+  .lightbox { display: none; position: fixed; top: 0; left: 0; width: 100%;
+              height: 100%; background: rgba(0,0,0,0.92); z-index: 1000;
+              align-items: center; justify-content: center; padding: 20px; }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 95%; max-height: 95%; }
+  .empty-state { text-align: center; padding: 60px 20px; color: #64748b; }
+  a, a:visited { color: #60a5fa; }
+  .mod-block { margin-top: 8px; padding-top: 6px; border-top: 1px dotted #334155;
+                font-size: 0.85em; }
+  .mod-block.first { margin-top: 0; border-top: none; padding-top: 0; }
+  .kv { color: #94a3b8; }
+  .reg-good { color: #2ed573; }
+  .reg-bad  { color: #ff4757; }
+  .toolbar { display: flex; align-items: center; gap: 10px; margin: 16px 0 18px;
+              flex-wrap: wrap; }
+  .toolbar button, .toolbar input {
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18);
+    color: #e2e8f0; padding: 6px 12px; border-radius: 6px; font-size: 0.88em;
+    font-family: inherit; cursor: pointer;
+  }
+  .toolbar input[type="date"] { color-scheme: dark; cursor: text; }
+  .toolbar input[type="search"] { min-width: 220px; cursor: text; }
+  .toolbar button:hover { background: rgba(96,165,250,0.20); }
+  .toolbar .grow { flex: 1; }
+  .toolbar .count { color: #94a3b8; font-size: 0.85em; }
+  tr.hidden { display: none; }
+</style>
+</head>
+<body>
+
+<h1>ARIA Subtraction Worker</h1>
+<div class="subtitle">
+  Baseline-anchored FLAIR + SWI subtraction for amyloid-related imaging
+  abnormalities monitoring. Bright on FLAIR-sub = new ARIA-E. Bright on
+  SWI-sub = new ARIA-H (microbleed, sign-inverted).
+  {% if cohort_size %}
+    · ABNORMAL flag = top
+    {{ (100 - cohort_cutoff)|int }}% of {{ cohort_size }}-study cohort
+    {% if cohort_size < cohort_min * 2 %}(building — needs ≥{{ cohort_min }} per modality){% endif %}
+  {% endif %}
+</div>
+
+<div class="toolbar">
+  <button onclick="changeDate(-1)">&#9664; Prev Day</button>
+  <input type="date" id="dateInput" value="{{ date_str }}"
+         onchange="goToDate(this.value)">
+  <button onclick="changeDate(1)">Next Day &#9654;</button>
+  <button onclick="goToDate(new Date().toISOString().split('T')[0])">Today</button>
+  <a href="/upload" style="background: rgba(96,165,250,0.15);
+       border:1px solid rgba(96,165,250,0.45); color:#60a5fa;
+       padding:6px 12px; border-radius:6px; text-decoration:none;
+       font-size:0.88em">↥ Upload pair (no PACS)</a>
+  <span class="grow"></span>
+  <input type="search" id="searchInput" placeholder="Filter by accession / patient ID…"
+         oninput="filterRows(this.value)">
+  <span class="count" id="visibleCount"></span>
+</div>
+
+{% if reports %}
+<table>
+  <thead>
+  <tr>
+    <th>Accession</th>
+    <th>Patient / Date</th>
+    <th>Baseline</th>
+    <th>FLAIR subtraction</th>
+    <th>SWI-mag subtraction</th>
+    <th>Status</th>
+    <th>Links</th>
+  </tr>
+  </thead>
+  <tbody>
+  {% for r in reports %}
+    {% set acc = r.accession %}
+    {% set cls = r.__classification %}
+    {% set pm = r.per_modality or {} %}
+    {% set fl = pm.flair_3d or {} %}
+    {% set sw = pm.swi_mag or {} %}
+    <tr data-search="{{ (acc ~ ' ' ~ (r.patient_id or '')) | lower }}">
+      <td><strong>{{ acc }}</strong></td>
+      <td>
+        Pt: <code>{{ r.patient_id }}</code><br>
+        Date: <code>{{ r.study_date }}</code>
+      </td>
+      <td style="max-width: 200px">
+        {% if r.is_baseline %}
+          <span class="kv">— recorded as baseline ({{ r.baseline_modalities_recorded|join(", ") }})</span>
+        {% else %}
+          {% if fl.baseline_study_date %}
+            <div>FLAIR base: <code>{{ fl.baseline_study_date }}</code>
+              {% if pacs_link_pattern and fl.baseline_accession %}
+                (<a href="{{ pacs_link_pattern.format(acc=fl.baseline_accession) }}" target="_blank">{{ fl.baseline_accession }}</a>)
+              {% elif fl.baseline_accession %}
+                (<code>{{ fl.baseline_accession }}</code>)
+              {% endif %}
+            </div>
+          {% endif %}
+          {% if sw.baseline_study_date %}
+            <div>SWI base: <code>{{ sw.baseline_study_date }}</code>
+              {% if pacs_link_pattern and sw.baseline_accession %}
+                (<a href="{{ pacs_link_pattern.format(acc=sw.baseline_accession) }}" target="_blank">{{ sw.baseline_accession }}</a>)
+              {% elif sw.baseline_accession %}
+                (<code>{{ sw.baseline_accession }}</code>)
+              {% endif %}
+            </div>
+          {% endif %}
+        {% endif %}
+      </td>
+      <td>
+        {% if fl.status == "subtraction_complete" %}
+          <div class="overlay-row">
+            <img src="/visualization/{{ acc }}/{{ fl.png_montage }}" onclick="zoom(this)" alt="FLAIR montage">
+            <img src="/visualization/{{ acc }}/{{ fl.png_projection }}" onclick="zoom(this)" alt="FLAIR MIP">
+            <img src="/visualization/{{ acc }}/{{ fl.registration_quality_png }}" onclick="zoom(this)" alt="FLAIR reg quality">
+          </div>
+          <div class="series-info">
+            method <strong>{{ fl.registration.method }}</strong>
+            · MI {{ fl.registration.final_mi|round(3) }}
+            {% if fl.registration.accepted %}<span class="reg-good">✓</span>{% else %}<span class="reg-bad">⚠ low-quality</span>{% endif %}
+            · {{ fl.registration.elapsed_sec }}s
+          </div>
+          {% if fl.abnormality and fl.abnormality.abnormal %}
+            <div class="abn-detail">⚠ ABNORMAL —
+              {{ fl.abnormality.pct_overlap_above }}% Δ>{{ fl.abnormality.delta_threshold|int }}
+              ({{ fl.abnormality.coverage_pct }}% overlap)
+              {% if fl.abnormality.cohort_rank_pct is defined %}
+                · cohort rank {{ fl.abnormality.cohort_rank_pct }}p / {{ fl.abnormality.cohort_n }}
+              {% endif %}
+            </div>
+          {% elif fl.abnormality %}
+            <div class="series-info">stable —
+              {{ fl.abnormality.pct_overlap_above }}% Δ>{{ fl.abnormality.delta_threshold|int }}
+              {% if fl.abnormality.cohort_rank_pct is defined %}
+                · cohort rank {{ fl.abnormality.cohort_rank_pct }}p
+              {% endif %}
+            </div>
+          {% endif %}
+        {% elif fl.status == "recorded_as_baseline" %}
+          <span class="kv">recorded as baseline ({{ fl.description }})</span>
+        {% elif fl.status %}
+          <span class="kv">{{ fl.status }}</span>
+        {% else %}
+          <span class="kv">—</span>
+        {% endif %}
+      </td>
+      <td>
+        {% if sw.status == "subtraction_complete" %}
+          <div class="overlay-row">
+            <img src="/visualization/{{ acc }}/{{ sw.png_montage }}" onclick="zoom(this)" alt="SWI montage">
+            <img src="/visualization/{{ acc }}/{{ sw.png_projection }}" onclick="zoom(this)" alt="SWI minIP">
+            <img src="/visualization/{{ acc }}/{{ sw.registration_quality_png }}" onclick="zoom(this)" alt="SWI reg quality">
+          </div>
+          <div class="series-info">
+            method <strong>{{ sw.registration.method }}</strong>
+            · MI {{ sw.registration.final_mi|round(3) }}
+            {% if sw.registration.accepted %}<span class="reg-good">✓</span>{% else %}<span class="reg-bad">⚠ low-quality</span>{% endif %}
+            · {{ sw.registration.elapsed_sec }}s
+          </div>
+          {% if sw.abnormality and sw.abnormality.abnormal %}
+            <div class="abn-detail">⚠ ABNORMAL —
+              {{ sw.abnormality.pct_overlap_above }}% Δ>{{ sw.abnormality.delta_threshold|int }}
+              ({{ sw.abnormality.coverage_pct }}% overlap)
+              {% if sw.abnormality.cohort_rank_pct is defined %}
+                · cohort rank {{ sw.abnormality.cohort_rank_pct }}p / {{ sw.abnormality.cohort_n }}
+              {% endif %}
+            </div>
+          {% elif sw.abnormality %}
+            <div class="series-info">stable —
+              {{ sw.abnormality.pct_overlap_above }}% Δ>{{ sw.abnormality.delta_threshold|int }}
+              {% if sw.abnormality.cohort_rank_pct is defined %}
+                · cohort rank {{ sw.abnormality.cohort_rank_pct }}p
+              {% endif %}
+            </div>
+          {% endif %}
+        {% elif sw.status == "recorded_as_baseline" %}
+          <span class="kv">recorded as baseline ({{ sw.description }})</span>
+        {% elif sw.status %}
+          <span class="kv">{{ sw.status }}</span>
+        {% else %}
+          <span class="kv">—</span>
+        {% endif %}
+      </td>
+      <td><span class="badge badge-{{ cls }}">{{ cls.upper() }}</span></td>
+      <td>
+        {% if fl.status == "subtraction_complete" %}
+          <a href="/viewer/{{ acc }}?modality=flair" target="_blank">FLAIR viewer</a><br>
+        {% endif %}
+        {% if sw.status == "subtraction_complete" %}
+          <a href="/viewer/{{ acc }}?modality=swi" target="_blank">SWI viewer</a><br>
+        {% endif %}
+        {% if r.pacs_link %}
+          <a href="{{ r.pacs_link }}" target="_blank">PACS</a><br>
+        {% endif %}
+        <a href="/api/report/{{ acc }}">JSON</a>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <div class="empty-state">No ARIA reports for {{ date_str }}.</div>
+{% endif %}
+
+<div id="lightbox" class="lightbox" onclick="this.classList.remove('open')">
+  <img id="lightbox-img" alt="">
+</div>
+
+<script>
+function zoom(img) {
+  const lb = document.getElementById("lightbox");
+  document.getElementById("lightbox-img").src = img.src;
+  lb.classList.add("open");
+}
+function goToDate(d) {
+  if (!d) return;
+  const q = new URLSearchParams(window.location.search);
+  q.set("date", d);
+  window.location.search = q.toString();
+}
+function changeDate(delta) {
+  const cur = document.getElementById("dateInput").value;
+  const d = cur ? new Date(cur) : new Date();
+  d.setDate(d.getDate() + delta);
+  goToDate(d.toISOString().split("T")[0]);
+}
+function filterRows(q) {
+  q = (q || "").trim().toLowerCase();
+  const rows = document.querySelectorAll("tbody tr");
+  let visible = 0;
+  rows.forEach(r => {
+    const hay = r.dataset.search || "";
+    const show = !q || hay.includes(q);
+    r.classList.toggle("hidden", !show);
+    if (show) visible++;
+  });
+  document.getElementById("visibleCount").textContent =
+    q ? `${visible}/${rows.length} visible` : `${rows.length} total`;
+}
+document.addEventListener("DOMContentLoaded", () => filterRows(""));
+</script>
+</body>
+</html>

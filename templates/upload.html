@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>auto_aria — upload pair for subtraction</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                      Roboto, sans-serif; background: #0f172a; color: #e2e8f0;
+         margin: 0; padding: 24px; max-width: 920px; margin: 0 auto; }
+  h1 { color: #f1f5f9; margin: 0 0 8px; }
+  .subtitle { color: #94a3b8; margin-bottom: 24px; font-size: 0.92em; }
+  form { background: #1e293b; padding: 22px; border-radius: 10px;
+         border: 1px solid #334155; }
+  fieldset { border: 1px solid #475569; border-radius: 8px;
+              padding: 16px; margin-bottom: 18px; }
+  legend { color: #60a5fa; font-weight: 600; padding: 0 8px; font-size: 0.95em; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+  .row label { flex: 1; min-width: 250px; display: flex;
+                flex-direction: column; gap: 4px; font-size: 0.86em;
+                color: #cbd5e1; }
+  input[type=file], input[type=text] {
+    background: #0a0a14; border: 1px solid #475569; color: #e2e8f0;
+    padding: 8px 10px; border-radius: 6px; font-family: inherit;
+    font-size: 0.9em;
+  }
+  button { background: #2563eb; color: white; border: none;
+            padding: 10px 24px; border-radius: 6px; font-size: 0.95em;
+            font-weight: 600; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  .help { color: #64748b; font-size: 0.84em; margin-top: 6px; }
+  .topnav { margin-bottom: 14px; }
+  .topnav a { color: #60a5fa; text-decoration: none; margin-right: 18px;
+              font-size: 0.88em; }
+</style>
+</head>
+<body>
+<div class="topnav">
+  <a href="/">← back to dashboard</a>
+</div>
+<h1>Upload a baseline + current pair</h1>
+<div class="subtitle">
+  Drop your own MR brain volumes — no PACS required. Accepts a single
+  NIfTI (<code>.nii.gz</code> or <code>.nii</code>) OR a zipped DICOM
+  directory per input. FLAIR is required; SWI is optional. The server
+  registers current → baseline, computes the Δ, and renders the same
+  anatomy-overlay views the dashboard uses.
+</div>
+
+<form action="/upload/process" method="post" enctype="multipart/form-data">
+  <fieldset>
+    <legend>FLAIR (required)</legend>
+    <div class="row">
+      <label>Baseline FLAIR
+        <input type="file" name="flair_baseline"
+               accept=".nii,.gz,.zip" required>
+      </label>
+      <label>Current FLAIR
+        <input type="file" name="flair_current"
+               accept=".nii,.gz,.zip" required>
+      </label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>SWI magnitude (optional)</legend>
+    <div class="row">
+      <label>Baseline SWI
+        <input type="file" name="swi_baseline"
+               accept=".nii,.gz,.zip">
+      </label>
+      <label>Current SWI
+        <input type="file" name="swi_current"
+               accept=".nii,.gz,.zip">
+      </label>
+    </div>
+    <div class="help">Skipped if either side is missing.</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Labels (optional)</legend>
+    <div class="row">
+      <label>Baseline date / label
+        <input type="text" name="baseline_date" placeholder="e.g. 20260320">
+      </label>
+      <label>Current date / label
+        <input type="text" name="current_date" placeholder="e.g. 20260515">
+      </label>
+    </div>
+  </fieldset>
+
+  <button type="submit">Run subtraction</button>
+  <div class="help" style="margin-top:14px">
+    Expect ~30–90 seconds per modality. Large DICOM zips take longer.
+    The server processes synchronously in-request.
+  </div>
+</form>
+</body>
+</html>
